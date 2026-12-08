@@ -129,7 +129,12 @@ impl Downloader {
     /// forms as Nicasa's settings: `host[:port]` or `scheme://host[:port]`.
     pub fn with_proxy(endpoint: Option<String>) -> Result<Self, DownloadError> {
         let make_client = |http1_only: bool| -> Result<reqwest::Client, DownloadError> {
-            let mut builder = reqwest::Client::builder();
+            let mut builder = reqwest::Client::builder()
+                // Bound connection setup so an unreachable host fails fast
+                // (and the host can fall back to a mirror) instead of hanging.
+                // This does not cap transfer time, so slow/large downloads are
+                // unaffected.
+                .connect_timeout(std::time::Duration::from_secs(20));
             if let Some(endpoint) = endpoint.as_ref().filter(|value| !value.is_empty()) {
                 let url = if endpoint.contains("://") {
                     endpoint.clone()
@@ -184,9 +189,16 @@ impl Downloader {
         Ok(builder)
     }
 
-    /// Probe server support for byte ranges. Returns the total size when the
-    /// server replies `206` with `Content-Range: bytes 0-0/TOTAL`.
-    async fn probe_range(&self, request: &DownloadRequest) -> Option<u64> {
+    /// Probe server support for byte ranges. Returns `(total, final_url)`: the
+    /// total size from `Content-Range`, plus the URL after following redirects.
+    ///
+    /// Reusing `final_url` for every segment matters for hosts like Hugging
+    /// Face: the original `resolve/main/...` URL 302s to a signed CDN URL, and
+    /// hitting it once per connection means N redirects plus N resolver
+    /// requests — both slower and a quick way to hit the shared resolver
+    /// quota (HTTP 429). The signed CDN URL stays valid far longer than a
+    /// single transfer, and each resume re-probes into a fresh one.
+    async fn probe_range(&self, request: &DownloadRequest) -> Option<(u64, String)> {
         let response = self
             .build_request(&self.client, request)
             .ok()?
@@ -204,7 +216,8 @@ impl Downloader {
             .ok()?;
         // Content-Range: bytes 0-0/12345
         let total = content_range.rsplit('/').next()?;
-        total.parse::<u64>().ok().filter(|size| *size > 0)
+        let total = total.parse::<u64>().ok().filter(|size| *size > 0)?;
+        Some((total, response.url().to_string()))
     }
 
     /// Download `request` to its destination.
@@ -222,8 +235,8 @@ impl Downloader {
         }
 
         match self.probe_range(request).await {
-            Some(total) if total >= SEGMENTATION_THRESHOLD_BYTES => {
-                self.download_segmented(request, total).await
+            Some((total, final_url)) if total >= SEGMENTATION_THRESHOLD_BYTES => {
+                self.download_segmented(request, total, &final_url).await
             }
             _ => self.download_single(request).await,
         }
@@ -288,6 +301,7 @@ impl Downloader {
         &self,
         request: &DownloadRequest,
         total: u64,
+        final_url: &str,
     ) -> Result<DownloadOutcome, DownloadError> {
         let by_size = ((total + MIN_SEGMENT_BYTES - 1) / MIN_SEGMENT_BYTES).max(1);
         let connections = by_size.min(request.connections.max(1) as u64).max(1) as usize;
@@ -367,7 +381,9 @@ impl Downloader {
             }
             let range_start = starts[index] + existing;
             let range_end = starts[index] + segment_len - 1;
-            let url = request.url.clone();
+            // Use the post-redirect URL from the probe instead of the original
+            // one: one resolve + 302 for the whole transfer, not one per segment.
+            let url = final_url.to_string();
             let headers = request.headers.clone();
             let user_agent = request.user_agent.clone();
             let cancel = self.cancel.clone();
