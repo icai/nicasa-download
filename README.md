@@ -5,8 +5,8 @@
 [![CI](https://github.com/icai/nicasa-download/actions/workflows/ci.yml/badge.svg)](https://github.com/icai/nicasa-download/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
-A small, reusable Rust download engine. It is shared by [Nicasa](https://github.com/icai/nicasa)
-(AI model downloads) and [Persim](https://github.com/icai/persim) (browser downloads),
+A small, reusable Rust download engine. It is shared by [Nicasa](https://nicasa.w3cub.com/)
+(AI model downloads) and [Persim](https://persim.w3cub.com/) (browser downloads),
 but has no dependency on either app.
 
 - **Multi-connection by default.** Large files are split into parallel `Range`
