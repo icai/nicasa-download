@@ -1,0 +1,38 @@
+[package]
+name = "shared-download"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+license = "MIT OR Apache-2.0"
+description = "Reusable multi-connection HTTP download engine with resume, progress and checksum verification."
+readme = "README.md"
+repository = "https://github.com/icai/nicasa-download"
+homepage = "https://github.com/icai/nicasa-download"
+documentation = "https://docs.rs/shared-download"
+keywords = ["download", "http", "resume", "segmented", "checksum"]
+categories = ["network-programming", "asynchronous"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lib]
+name = "shared_download"
+path = "src/lib.rs"
+
+# Deliberately small. TLS is NOT selected here: Cargo unions features across the
+# dependency graph, so each host app keeps its own TLS stack (Nicasa native-tls,
+# Persim rustls) without this crate pulling in a second one. A host that builds
+# the crate standalone can enable one of the `tls-*` features below.
+[features]
+default = []
+tls-native = ["reqwest/native-tls"]
+tls-rustls = ["reqwest/rustls-tls"]
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["stream", "http2"] }
+tokio = { version = "1", features = ["fs", "io-util", "sync", "time", "rt"] }
+futures-util = "0.3"
+sha2 = "0.10"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
